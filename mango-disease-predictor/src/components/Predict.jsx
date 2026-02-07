@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { predictDisease } from '../utils/modelLoader';
+import React, { useState, useEffect } from 'react';
+import { predictDiseaseAPI, checkAPIHealth } from '../utils/modelLoaderAPI';
 
 const Predict = ({ language, uploadedImage, onBack, onNewScan }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [prediction, setPrediction] = useState(null);
   const [error, setError] = useState(null);
+  const [apiAvailable, setApiAvailable] = useState(null);
 
   const texts = {
     en: {
@@ -343,16 +344,34 @@ const Predict = ({ language, uploadedImage, onBack, onNewScan }) => {
     }
   };
 
+  // Check API health on component mount
+  useEffect(() => {
+    const checkAPI = async () => {
+      const isAvailable = await checkAPIHealth();
+      setApiAvailable(isAvailable);
+      if (!isAvailable) {
+        setError('Backend API is not running. Please start the backend server:\n\npython backend_api_example.py');
+      }
+    };
+    checkAPI();
+  }, []);
+
   const performPrediction = async () => {
     if (!uploadedImage) return;
+
+    // Check if API is available
+    if (apiAvailable === false) {
+      setError('Backend API is not running. Please start the backend server:\n\npython backend_api_example.py');
+      return;
+    }
 
     setIsLoading(true);
     setPrediction(null);
     setError(null);
 
     try {
-      // Use the actual model to predict
-      const result = await predictDisease(uploadedImage);
+      // Use the backend API to predict
+      const result = await predictDiseaseAPI(uploadedImage);
       
       // Get disease data (fallback to English if not available in current language)
       const data = diseaseData[language][result.disease] || diseaseData.en[result.disease];
@@ -368,19 +387,26 @@ const Predict = ({ language, uploadedImage, onBack, onNewScan }) => {
       });
     } catch (err) {
       console.error('Prediction error:', err);
-      setError(err.message || 'Failed to analyze image. Please try again.');
+      let errorMessage = err.message || 'Failed to analyze image. Please try again.';
+      
+      // Provide helpful error messages
+      if (err.message && err.message.includes('Failed to fetch')) {
+        errorMessage = 'Cannot connect to backend API. Please ensure the backend server is running:\n\npython backend_api_example.py';
+      }
+      
+      setError(errorMessage);
     } finally {
       setIsLoading(false);
     }
   };
 
   // Start analysis when component mounts with uploaded image
-  React.useEffect(() => {
-    if (uploadedImage && !prediction && !isLoading && !error) {
+  useEffect(() => {
+    if (uploadedImage && !prediction && !isLoading && !error && apiAvailable !== false) {
       performPrediction();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uploadedImage]);
+  }, [uploadedImage, apiAvailable]);
 
   return (
     <div className="page predict-page">
@@ -401,10 +427,23 @@ const Predict = ({ language, uploadedImage, onBack, onNewScan }) => {
         <div className="error-container">
           <div className="error-message">
             <h3>Error</h3>
-            <p>{error}</p>
-            <button className="retry-button" onClick={performPrediction}>
-              Try Again
-            </button>
+            <p style={{ whiteSpace: 'pre-line' }}>{error}</p>
+            {apiAvailable !== false && (
+              <button className="retry-button" onClick={performPrediction}>
+                Try Again
+              </button>
+            )}
+            {apiAvailable === false && (
+              <div style={{ marginTop: '1rem', padding: '1rem', backgroundColor: '#f0f0f0', borderRadius: '8px' }}>
+                <strong>To start the backend:</strong>
+                <ol style={{ textAlign: 'left', marginTop: '0.5rem' }}>
+                  <li>Open a terminal in the project directory</li>
+                  <li>Run: <code>pip install flask flask-cors tensorflow pillow numpy</code></li>
+                  <li>Run: <code>python backend_api_example.py</code></li>
+                  <li>Refresh this page</li>
+                </ol>
+              </div>
+            )}
           </div>
         </div>
       )}
